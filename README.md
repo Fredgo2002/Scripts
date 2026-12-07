@@ -9,28 +9,17 @@ Compara, piscina por piscina, el ciclo local mas reciente con la corrida mas rec
 - Node.js
 - Dependencias: `npm install axios`
 
-### Configuracion
+### Credenciales
 
-Crear un archivo `.env` junto al script con las credenciales (el archivo esta en `.gitignore`, no se sube al repositorio):
+Al ejecutar el script pide por consola, en este orden:
 
-```
-LUKMAR_USER=lukmar
-LUKMAR_PASSWORD=<contrasena de lukmar>
-ACOSUX_USER=adminbio
-ACOSUX_PASSWORD=<contrasena de acosux>
-ACOSUX_TOKEN_DAYS=30
-```
+1. Usuario y clave de Lukmar
+2. Usuario y clave de Acosux
 
-`ACOSUX_TOKEN_DAYS` es opcional (por defecto 30).
+La clave se escribe oculta. Nada se guarda en disco (ni `.env` ni `.tokens.env`): los tokens se piden en cada ejecucion y solo viven en memoria. Hace falta una consola interactiva.
 
-### Tokens
-
-No hay que cambiarlos a mano. El script los pide solo y los guarda en `.tokens.env` (se crea automaticamente y tambien esta en `.gitignore`):
-
-- Lukmar: `POST /api/auth/login`, el token dura 7 dias.
-- Acosux: `GET /token/<usuario>/<clave>/<dias>`, dura los dias pedidos (30).
-
-Cada token se reutiliza hasta que esta por vencer; entonces se pide uno nuevo. Para forzar tokens nuevos, borrar `.tokens.env`.
+- Lukmar: `POST /api/auth/login`.
+- Acosux: `GET /token/<usuario>/<clave>/30` (token de 30 dias).
 
 ### Uso
 
