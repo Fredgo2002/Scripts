@@ -47,8 +47,93 @@ const LOCAL_CYCLES_URL = api_url + 'api/feeding_cycle/by_pool';
 const ACTIVATE_URL = api_url + 'api/feeding_cycle/activate';
 const FARM_LABS_URL = api_url + 'api/farm-lab/by_organization';
 const ACOSUX_RUNS_URL = 'https://ms.acosux.com/MSPrdShrimp/produccionArchivoController/getListaCorridas/LUK/LKM/';
-const LUKMAR_TOKEN = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpZCI6ImE0ZTI0ZjIwLWQyZTMtMTFmMS1iYTRiLWVkNTJmY2ViNDZhZCIsInVzZXJuYW1lIjoiZnJlZGdvIiwiZW1haWwiOiJmZ29tZXpAZXFzb2x1Y2lvbmVzLmNvbSIsInJvbGUiOiJhZG1pbiIsInJvbGVzIjpbImFkbWluIl0sImlkX29yZ2FuaXphdGlvbiI6IjZlNjAwNTAwLWQ3OTktMTFmMC1hZWRhLTAzOTllMTA0ZjNhNiIsImlhdCI6MTc5NjA0NzI1NywiZXhwIjoxNzk2NjUyMDU3fQ.Ds7lZcBtTFBYtlO7ULfUNXdSFk7xTzbKE76thanX26Y";
-const ACOSUX_TOKEN = 'eyJhbGciOiJIUzI1NiJ9.eyJleHAiOjE3OTczNTg4MzIsInN1YiI6ImFkbWluYmlvIiwidXNlcklkIjoiYWRtaW5iaW8ifQ.FTvF8Umn1AQC4Xzut378jHxjqzhK3uhvBeUlLXAMLmM';
+const LOGIN_URL = api_url + 'api/auth/login';
+const ACOSUX_TOKEN_URL = 'https://ms.acosux.com/MSPrdShrimp/token';
+
+// Carga .env (junto al script) sin dependencias; las variables ya definidas en el entorno mandan.
+// Credenciales en .env; tokens (generados por el script) en .tokens.env.
+const TOKENS_FILE = require('path').join(__dirname, '.tokens.env');
+function loadEnv() {
+    for (const name of ['.env', '.tokens.env']) {
+        try {
+            const text = require('fs').readFileSync(require('path').join(__dirname, name), 'utf8');
+            for (const line of text.split(/\r?\n/)) {
+                const m = line.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*?)\s*$/);
+                if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2].replace(/^(['"])(.*)\1$/, '$2');
+            }
+        } catch (_) { /* archivo ausente: se usa el entorno */ }
+    }
+}
+loadEnv();
+
+function requireEnv(name) {
+    if (!process.env[name]) throw new Error(`Falta ${name} en .env`);
+    return process.env[name];
+}
+
+// Los tokens se piden nuevos en cada ejecucion (no hay que cambiarlos a mano).
+//  - Lukmar: POST /api/auth/login -> { token }; el JWT dura 7 dias.
+//  - Acosux: GET /token/<usuario>/<clave>/<dias> -> "Bearer <jwt>"; dura los <dias> pedidos.
+//
+// Los tokens se guardan en .tokens.env (LUKMAR_TOKEN / ACOSUX_TOKEN) y se reutilizan hasta que
+// estan por vencer (segun el `exp` del propio JWT); entonces se piden y se reescriben.
+const TOKEN_MARGIN_SECS = 5 * 60;
+
+// Segundos unix de vencimiento de un JWT; 0 si no se puede leer.
+function jwtExp(token) {
+    try {
+        return JSON.parse(Buffer.from(String(token).split('.')[1], 'base64url').toString()).exp || 0;
+    } catch (_) { return 0; }
+}
+
+function isTokenValid(token) {
+    return !!token && jwtExp(token) - Math.floor(Date.now() / 1000) > TOKEN_MARGIN_SECS;
+}
+
+// Escribe/actualiza KEY=valor en .tokens.env conservando el resto de lineas.
+function saveEnvVar(key, value) {
+    const fs = require('fs');
+    const file = TOKENS_FILE;
+    let text = '';
+    try { text = fs.readFileSync(file, 'utf8'); } catch (_) { /* se crea */ }
+    const re = new RegExp(`^\\s*${key}\\s*=.*$`, 'm');
+    if (re.test(text)) text = text.replace(re, () => `${key}=${value}`);
+    else text += (text && !text.endsWith('\n') ? '\n' : '') + `${key}=${value}\n`;
+    fs.writeFileSync(file, text);
+    process.env[key] = value;
+}
+
+// Devuelve el token guardado si sigue vigente; si no, llama a fetchFn y lo guarda.
+async function cachedToken(envKey, label, fetchFn) {
+    const saved = process.env[envKey];
+    if (isTokenValid(saved)) {
+        const days = ((jwtExp(saved) - Date.now() / 1000) / 86400).toFixed(1);
+        console.log(`Token de ${label}: reutilizado (vence en ${days} dias).`);
+        return saved;
+    }
+    const fresh = await fetchFn();
+    saveEnvVar(envKey, fresh);
+    console.log(`Token de ${label}: nuevo, guardado en .tokens.env.`);
+    return fresh;
+}
+
+async function fetchLukmarToken() {
+    const res = await axios.post(LOGIN_URL, {
+        username: requireEnv('LUKMAR_USER'),
+        password: requireEnv('LUKMAR_PASSWORD'),
+    });
+    if (!res.data || !res.data.token) throw new Error('Login de Lukmar sin token en la respuesta');
+    return res.data.token;
+}
+
+async function fetchAcosuxToken() {
+    const days = encodeURIComponent(process.env.ACOSUX_TOKEN_DAYS || '30');
+    const url = `${ACOSUX_TOKEN_URL}/${encodeURIComponent(requireEnv('ACOSUX_USER'))}/${encodeURIComponent(requireEnv('ACOSUX_PASSWORD'))}/${days}`;
+    const res = await axios.get(url, { responseType: 'text', transformResponse: (d) => d });
+    const token = String(res.data).trim().replace(/^Bearer\s+/i, '');
+    if (!token) throw new Error('Acosux no devolvio token');
+    return token;
+}
 
 const SHOW_ALL = process.argv.includes('--all');
 const ACTIVATE_MODE = process.argv.includes('--activate');
@@ -163,6 +248,11 @@ function latestAcosuxRun(runs) {
 
 async function run() {
     try {
+        console.log('Obteniendo tokens...');
+        const [LUKMAR_TOKEN, ACOSUX_TOKEN] = await Promise.all([
+            cachedToken('LUKMAR_TOKEN', 'Lukmar', fetchLukmarToken),
+            cachedToken('ACOSUX_TOKEN', 'Acosux', fetchAcosuxToken),
+        ]);
         const authHeaders = { headers: { Authorization: `Bearer ${LUKMAR_TOKEN}` } };
         if (ACTIVATE_MODE) {
             console.log("🔧 MODO ACTIVACION: se pedira confirmacion para cada ciclo a iniciar.\n");
