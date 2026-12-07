@@ -4,3 +4,4 @@ postman
 node_modules
 *.json
 *.txt
+.tokens.env
