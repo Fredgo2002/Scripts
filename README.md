@@ -9,17 +9,17 @@ Compara, piscina por piscina, el ciclo local mas reciente con la corrida mas rec
 - Node.js
 - Dependencias: `npm install axios`
 
-### Credenciales
+### Credenciales y tokens
 
-Al ejecutar el script pide por consola, en este orden:
+El usuario y la clave **nunca se guardan**. El script solo los pide por consola (la clave se escribe oculta) cuando necesita un token nuevo:
 
-1. Usuario y clave de Lukmar
-2. Usuario y clave de Acosux
+1. Usuario y clave de Lukmar (si no hay un token vigente de Lukmar)
+2. Usuario y clave de Acosux (si no hay un token vigente de Acosux)
 
-La clave se escribe oculta. Nada se guarda en disco (ni `.env` ni `.tokens.env`): los tokens se piden en cada ejecucion y solo viven en memoria. Hace falta una consola interactiva.
+Los tokens si se guardan en `.tokens.env` (esta en `.gitignore`, no se sube al repositorio) y se reutilizan hasta que estan por vencer; entonces el script vuelve a pedir las credenciales. Para forzar tokens nuevos, borrar `.tokens.env`. Hace falta una consola interactiva para ingresar las credenciales.
 
-- Lukmar: `POST /api/auth/login`.
-- Acosux: `GET /token/<usuario>/<clave>/30` (token de 30 dias).
+- Lukmar: `POST /api/auth/login`, el token dura 7 dias.
+- Acosux: `GET /token/<usuario>/<clave>/30`, el token dura 30 dias.
 
 ### Uso
 

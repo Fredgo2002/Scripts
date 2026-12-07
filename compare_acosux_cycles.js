@@ -50,11 +50,64 @@ const ACOSUX_RUNS_URL = 'https://ms.acosux.com/MSPrdShrimp/produccionArchivoCont
 const LOGIN_URL = api_url + 'api/auth/login';
 const ACOSUX_TOKEN_URL = 'https://ms.acosux.com/MSPrdShrimp/token';
 
-// Las credenciales NO se guardan en ningun archivo: se piden por consola en cada
-// ejecucion (la clave se escribe oculta) y los tokens solo viven en memoria.
+// Las credenciales (usuario y clave) NUNCA se guardan: se piden por consola solo cuando
+// hace falta un token nuevo (la clave se escribe oculta). Los tokens si se guardan en
+// .tokens.env (ignorado por git) y se reutilizan hasta que estan por vencer.
 //  - Lukmar: POST /api/auth/login -> { token }; el JWT dura 7 dias.
 //  - Acosux: GET /token/<usuario>/<clave>/<dias> -> "Bearer <jwt>"; dura los <dias> pedidos.
+// Para forzar tokens nuevos (y que vuelva a pedir credenciales), borrar .tokens.env.
 const ACOSUX_TOKEN_DAYS = 30;
+const TOKENS_FILE = require('path').join(__dirname, '.tokens.env');
+const TOKEN_MARGIN_SECS = 5 * 60;
+
+// Lee los tokens guardados (LUKMAR_TOKEN / ACOSUX_TOKEN) de .tokens.env.
+function loadSavedTokens() {
+    const tokens = {};
+    try {
+        for (const line of require('fs').readFileSync(TOKENS_FILE, 'utf8').split(/\r?\n/)) {
+            const m = line.match(/^\s*([A-Z_]+)\s*=\s*(.*?)\s*$/);
+            if (m) tokens[m[1]] = m[2];
+        }
+    } catch (_) { /* aun no existe */ }
+    return tokens;
+}
+
+// Escribe/actualiza KEY=valor en .tokens.env conservando el resto de lineas.
+function saveToken(key, value) {
+    const fs = require('fs');
+    let text = '';
+    try { text = fs.readFileSync(TOKENS_FILE, 'utf8'); } catch (_) { /* se crea */ }
+    const re = new RegExp(`^\s*${key}\s*=.*$`, 'm');
+    if (re.test(text)) text = text.replace(re, () => `${key}=${value}`);
+    else text += (text && !text.endsWith('\n') ? '\n' : '') + `${key}=${value}\n`;
+    fs.writeFileSync(TOKENS_FILE, text);
+}
+
+// Segundos unix de vencimiento de un JWT; 0 si no se puede leer.
+function jwtExp(token) {
+    try {
+        return JSON.parse(Buffer.from(String(token).split('.')[1], 'base64url').toString()).exp || 0;
+    } catch (_) { return 0; }
+}
+
+function isTokenValid(token) {
+    return !!token && jwtExp(token) - Math.floor(Date.now() / 1000) > TOKEN_MARGIN_SECS;
+}
+
+// Token guardado si sigue vigente; si no, pide credenciales por consola, obtiene uno nuevo y lo guarda.
+async function getToken(envKey, label, fetchFn) {
+    const saved = loadSavedTokens()[envKey];
+    if (isTokenValid(saved)) {
+        const days = ((jwtExp(saved) - Date.now() / 1000) / 86400).toFixed(1);
+        console.log(`Token de ${label}: reutilizado (vence en ${days} dias).`);
+        return saved;
+    }
+    console.log(`Token de ${label}: no hay uno vigente, ingresa las credenciales (no se guardan).`);
+    const fresh = await fetchFn(await askCredentials(label));
+    saveToken(envKey, fresh);
+    console.log(`Token de ${label}: nuevo, guardado en .tokens.env.`);
+    return fresh;
+}
 
 // Pregunta por consola. Con hidden=true no muestra lo que se escribe (para claves).
 function ask(question, hidden = false) {
@@ -209,14 +262,9 @@ function latestAcosuxRun(runs) {
 
 async function run() {
     try {
-        console.log('Ingresa las credenciales (no se guardan en ningun archivo).');
-        const lukmarCreds = await askCredentials('Lukmar');
-        const acosuxCreds = await askCredentials('Acosux');
-        console.log('Obteniendo tokens...');
-        const [LUKMAR_TOKEN, ACOSUX_TOKEN] = await Promise.all([
-            fetchLukmarToken(lukmarCreds),
-            fetchAcosuxToken(acosuxCreds),
-        ]);
+        // En serie: si hacen falta credenciales de ambos, los prompts no se mezclan.
+        const LUKMAR_TOKEN = await getToken('LUKMAR_TOKEN', 'Lukmar', fetchLukmarToken);
+        const ACOSUX_TOKEN = await getToken('ACOSUX_TOKEN', 'Acosux', fetchAcosuxToken);
         const authHeaders = { headers: { Authorization: `Bearer ${LUKMAR_TOKEN}` } };
         if (ACTIVATE_MODE) {
             console.log("🔧 MODO ACTIVACION: se pedira confirmacion para cada ciclo a iniciar.\n");
